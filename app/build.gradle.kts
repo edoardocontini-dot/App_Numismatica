@@ -15,6 +15,7 @@ android {
         // CI passes the run number so every build installs as an update
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -68,4 +69,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // Real org.json for unit tests (Android's copy is only a stub on the JVM)
     testImplementation("org.json:json:20240303")
+
+    // Tests that run on an Android emulator (GitHub Actions, see device-tests.yml)
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }

@@ -50,6 +50,7 @@ private fun fold(s: String): String =
 fun CountryPickerDialog(
     index: CountryIndex?,
     error: String?,
+    onRetry: () -> Unit,
     onPick: (Issuer?) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -82,7 +83,10 @@ fun CountryPickerDialog(
                 )
                 Spacer(Modifier.height(8.dp))
                 when {
-                    error != null && index == null -> Text(error, color = MaterialTheme.colorScheme.error)
+                    error != null && index == null -> Column {
+                        Text(error, color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = onRetry) { Text("Riprova") }
+                    }
                     index == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }

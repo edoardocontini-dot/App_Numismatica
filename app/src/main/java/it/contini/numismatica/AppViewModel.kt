@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import it.contini.numismatica.data.ApiException
 import it.contini.numismatica.data.CatalogueExport
 import it.contini.numismatica.data.Issue
 import it.contini.numismatica.data.CountryIndex
@@ -14,6 +15,7 @@ import it.contini.numismatica.data.Repository
 import it.contini.numismatica.data.TypeDetail
 import it.contini.numismatica.data.TypeSummary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -217,15 +219,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshCounter()
     }
 
+    private var countriesJob: Job? = null
+
     fun loadCountries() {
-        if (countryIndex.value != null || repo.apiKey.isBlank()) return
-        viewModelScope.launch {
+        if (countryIndex.value != null || repo.apiKey.isBlank() || countriesJob?.isActive == true) return
+        countriesJob = viewModelScope.launch {
             countryError.value = null
             try {
                 val list = repo.issuers()
                 countryIndex.value = withContext(Dispatchers.Default) { CountryIndex(list).also { it.countries } }
             } catch (e: Exception) {
-                countryError.value = e.message
+                countryError.value = (e as? ApiException)?.message
+                    ?: "Non riesco a caricare l'elenco dei paesi. Controlla la connessione e tocca Riprova."
             }
             refreshCounter()
         }

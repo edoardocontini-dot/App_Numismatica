@@ -219,6 +219,7 @@ fun SearchScreen(vm: AppViewModel, openDetail: (Long) -> Unit) {
         CountryPickerDialog(
             index = countryIndex,
             error = countryError,
+            onRetry = { vm.loadCountries() },
             onPick = { iss -> vm.updateFilters { it.copy(issuer = iss) }; showIssuers = false },
             onDismiss = { showIssuers = false },
         )

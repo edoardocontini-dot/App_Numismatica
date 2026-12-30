@@ -5,9 +5,18 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.io.File
+import java.security.MessageDigest
 
-/** Local storage: the collection plus caches of Numista answers (to save API requests). */
-class Db(context: Context) : SQLiteOpenHelper(context, "numismatica.db", null, 3) {
+/**
+ * Local storage: the collection plus caches of Numista answers (to save API requests).
+ * Small answers live in the `cache` table; big ones (the ~2.7 MB issuer list) live in files,
+ * because Android cannot read a database row larger than its 2 MB CursorWindow
+ * ("Row too big to fit into CursorWindow").
+ */
+class Db(context: Context) : SQLiteOpenHelper(context, "numismatica.db", null, 4) {
+
+    private val bigDir = File(context.filesDir, "http-cache")
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -47,26 +56,60 @@ class Db(context: Context) : SQLiteOpenHelper(context, "numismatica.db", null, 3
         if (oldVersion < 3) {
             db.execSQL("ALTER TABLE owned ADD COLUMN mintage INTEGER")
         }
+        if (oldVersion < 4) {
+            // Rows too big to be read back (the issuer list saved by versions up to 1.0.9)
+            db.execSQL("DELETE FROM cache WHERE length(body) > $MAX_ROW_CHARS")
+        }
     }
-
-    /** Cached body regardless of age (used by the Excel export to avoid new requests). */
-    fun cachedAnyAge(url: String): String? =
-        readableDatabase.rawQuery("SELECT body FROM cache WHERE url = ?", arrayOf(url))
-            .use { c -> if (c.moveToFirst()) c.getString(0) else null }
 
     // ---------- cache ----------
 
-    fun cached(url: String, maxAgeMs: Long): String? =
-        readableDatabase.rawQuery(
-            "SELECT body FROM cache WHERE url = ? AND fetched_at > ?",
-            arrayOf(url, (System.currentTimeMillis() - maxAgeMs).toString())
-        ).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    /** Cached body regardless of age (used by the Excel export to avoid new requests). */
+    fun cachedAnyAge(url: String): String? = cachedSince(url, 0L)
+
+    fun cached(url: String, maxAgeMs: Long): String? = cachedSince(url, System.currentTimeMillis() - maxAgeMs)
+
+    private fun cachedSince(url: String, minTime: Long): String? {
+        val f = bigFile(url)
+        if (f.isFile) {
+            return if (f.lastModified() > minTime) runCatching { f.readText() }.getOrNull() else null
+        }
+        return try {
+            readableDatabase.rawQuery(
+                "SELECT body FROM cache WHERE url = ? AND fetched_at > ?",
+                arrayOf(url, minTime.toString())
+            ).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        } catch (e: RuntimeException) {
+            // e.g. SQLiteBlobTooBigException: drop the unreadable row and fetch again
+            runCatching { writableDatabase.delete("cache", "url = ?", arrayOf(url)) }
+            null
+        }
+    }
 
     fun putCache(url: String, body: String) {
-        val v = ContentValues().apply {
-            put("url", url); put("body", body); put("fetched_at", System.currentTimeMillis())
+        val f = bigFile(url)
+        if (body.length > MAX_ROW_CHARS) {
+            bigDir.mkdirs()
+            val tmp = File(bigDir, f.name + ".tmp")
+            tmp.writeText(body)
+            if (!tmp.renameTo(f)) {
+                f.delete()
+                tmp.renameTo(f)
+            }
+            writableDatabase.delete("cache", "url = ?", arrayOf(url))
+        } else {
+            if (f.exists()) f.delete()
+            val v = ContentValues().apply {
+                put("url", url); put("body", body); put("fetched_at", System.currentTimeMillis())
+            }
+            writableDatabase.insertWithOnConflict("cache", null, v, SQLiteDatabase.CONFLICT_REPLACE)
         }
-        writableDatabase.insertWithOnConflict("cache", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    private fun bigFile(url: String): File {
+        val hash = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return File(bigDir, "$hash.json")
     }
 
     // ---------- collection ----------
@@ -141,5 +184,10 @@ class Db(context: Context) : SQLiteOpenHelper(context, "numismatica.db", null, 3
             provenance = s("provenance") ?: "",
             mintage = getColumnIndexOrThrow("mintage").let { if (isNull(it)) null else getLong(it) },
         )
+    }
+
+    companion object {
+        /** Bodies longer than this go to a file (a CursorWindow holds 2 MB, i.e. ~1M UTF-16 chars). */
+        const val MAX_ROW_CHARS = 300_000
     }
 }
